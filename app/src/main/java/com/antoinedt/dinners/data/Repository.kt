@@ -6,6 +6,7 @@ import java.time.LocalDate
 class Repository(private val db: AppDatabase) {
     val recipes = db.recipeDao().observeAll()
     val dinners = db.dinnerDao().observeAll()
+    val drinks = db.drinkDao().observeAll()
 
     fun recipe(id: Long) = db.recipeDao().observe(id)
 
@@ -14,6 +15,12 @@ class Repository(private val db: AppDatabase) {
     }
 
     suspend fun removeDinner(dinnerId: Long) = db.dinnerDao().delete(dinnerId)
+
+    /** Sets the number of drinks on [date]; null removes the entry (nothing logged). */
+    suspend fun setDrinks(date: LocalDate, count: Int?) {
+        if (count == null) db.drinkDao().delete(date.toEpochDay())
+        else db.drinkDao().upsert(DrinkDay(epochDay = date.toEpochDay(), count = count.coerceAtLeast(0)))
+    }
 
     /**
      * Creates a recipe (or reuses one with the same name). When [url] is given the page is
@@ -70,15 +77,25 @@ class Repository(private val db: AppDatabase) {
         return recipes to dinners
     }
 
-    /** Full backup read straight from the database. */
-    suspend fun backupJson(): String = snapshot().let { (recipes, dinners) -> Backup.toJson(recipes, dinners) }
+    /** Full backup (recipes, dinners, drinks) read straight from the database. */
+    suspend fun backupJson(): String = snapshot().let { (recipes, dinners) ->
+        Backup.toJson(recipes, dinners, db.drinkDao().getAll())
+    }
+
+    /** True when the phone holds no recipe, dinner or drink at all. */
+    suspend fun isEmpty(): Boolean =
+        db.recipeDao().getAll().isEmpty() && db.dinnerDao().getAll().isEmpty() && db.drinkDao().getAll().isEmpty()
+
+    data class ImportResult(val recipes: Int, val dinners: Int, val drinkDays: Int) {
+        val total get() = recipes + dinners + drinkDays
+    }
 
     /**
      * Merges a backup into the database: recipes are matched by name (missing labels and details
-     * are filled in), dinners already logged for the same day and recipe are skipped.
-     * Returns (recipes added, dinners added).
+     * are filled in), dinners already logged for the same day and recipe are skipped, and a drinks
+     * count is only added for days with nothing logged on the phone. Nothing is ever removed.
      */
-    suspend fun importBackup(content: Backup.Content): Pair<Int, Int> = db.withTransaction {
+    suspend fun importBackup(content: Backup.Content): ImportResult = db.withTransaction {
         val recipeDao = db.recipeDao()
         val byName = recipeDao.getAll().associateBy { it.name.lowercase() }.toMutableMap()
         var recipesAdded = 0
@@ -114,6 +131,10 @@ class Repository(private val db: AppDatabase) {
                 dinnersAdded++
             }
         }
-        recipesAdded to dinnersAdded
+        var drinkDaysAdded = 0
+        content.drinks.forEach { (date, count) ->
+            if (db.drinkDao().insertIfAbsent(DrinkDay(epochDay = date.toEpochDay(), count = count)) != -1L) drinkDaysAdded++
+        }
+        ImportResult(recipesAdded, dinnersAdded, drinkDaysAdded)
     }
 }

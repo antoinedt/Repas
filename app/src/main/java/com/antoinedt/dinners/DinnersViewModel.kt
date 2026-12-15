@@ -7,6 +7,13 @@ import androidx.documentfile.provider.DocumentFile
 import com.antoinedt.dinners.data.Backup
 import com.antoinedt.dinners.data.ClaudeIdeas
 import com.antoinedt.dinners.data.DinnerIdea
+import com.antoinedt.dinners.drive.DriveSync
+import com.antoinedt.dinners.drive.DriveSyncWorker
+import com.antoinedt.dinners.drive.describe
+import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.google.api.client.googleapis.extensions.android.gms.auth.UserRecoverableAuthIOException
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -38,6 +45,11 @@ class DinnersViewModel(app: Application) : AndroidViewModel(app) {
     val dinners: StateFlow<List<DinnerEntry>> =
         repo.dinners.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    /** Drinks logged per day: epochDay → count (0 = logged, none). */
+    val drinks: StateFlow<Map<Long, Int>> =
+        repo.drinks.map { list -> list.associate { it.epochDay to it.count } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
     private val _busy = MutableStateFlow(false)
     val busy = _busy.asStateFlow()
 
@@ -59,6 +71,9 @@ class DinnersViewModel(app: Application) : AndroidViewModel(app) {
     fun addDinner(date: LocalDate, recipeId: Long) = viewModelScope.launch { repo.addDinner(date, recipeId) }
 
     fun removeDinner(dinnerId: Long) = viewModelScope.launch { repo.removeDinner(dinnerId) }
+
+    /** Number of drinks on [date]; null clears the day (nothing logged). */
+    fun setDrinks(date: LocalDate, count: Int?) = viewModelScope.launch { repo.setDrinks(date, count) }
 
     /** Creates a recipe (importing it when a URL is given) and optionally logs it on [date]. */
     fun addRecipe(name: String, url: String?, date: LocalDate?) = viewModelScope.launch {
@@ -124,8 +139,8 @@ class DinnersViewModel(app: Application) : AndroidViewModel(app) {
                 val text = withContext(Dispatchers.IO) {
                     getApplication<Application>().contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }
                 }
-                val (recipesAdded, dinnersAdded) = repo.importBackup(Backup.parse(text))
-                "Import terminé : $recipesAdded recette(s) et $dinnersAdded repas ajoutés"
+                val added = repo.importBackup(Backup.parse(text))
+                "Import terminé : ${added.recipes} recette(s), ${added.dinners} repas et ${added.drinkDays} jour(s) d'alcool ajoutés"
             }.getOrElse { "Échec de l'import : ${it.message}" }
         } finally {
             _busy.value = false
@@ -140,8 +155,9 @@ class DinnersViewModel(app: Application) : AndroidViewModel(app) {
     init {
         // Rewrite the backup file a couple of seconds after any change.
         viewModelScope.launch {
-            combine(repo.recipes, repo.dinners) { _, _ -> }.debounce(2_000).collect {
+            combine(repo.recipes, repo.dinners, repo.drinks) { _, _, _ -> }.debounce(2_000).collect {
                 _autoBackupFolder.value?.let { folder -> runCatching { writeAutoBackup(Uri.parse(folder)) } }
+                if (store.driveEnabled) DriveSyncWorker.enqueue(getApplication())
             }
         }
     }
@@ -184,6 +200,112 @@ class DinnersViewModel(app: Application) : AndroidViewModel(app) {
                 ?: error("impossible de créer le fichier")
             app.contentResolver.openOutputStream(file.uri, "wt")!!.use { it.write(json.toByteArray()) }
         }
+    }
+
+    // ---- Copy in Google Drive ----
+
+    data class DriveStatus(
+        val enabled: Boolean,
+        val email: String?,
+        val lastSync: Long,
+        val error: String?,
+    )
+
+    private fun readDriveStatus(): DriveStatus {
+        val account = DriveSync.account(getApplication())
+        return DriveStatus(
+            enabled = store.driveEnabled && account != null,
+            email = account?.email,
+            lastSync = store.driveLastSync,
+            error = store.driveError,
+        )
+    }
+
+    private val _driveStatus = MutableStateFlow(readDriveStatus())
+    val driveStatus = _driveStatus.asStateFlow()
+
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        _driveStatus.value = readDriveStatus()
+    }
+
+    init {
+        store.registerListener(prefsListener)
+    }
+
+    /** The Google Drive dialog (status, copy now, disconnect) opened from the menu. */
+    private val _showDrive = MutableStateFlow(false)
+    val showDrive = _showDrive.asStateFlow()
+    fun openDriveDialog() { _showDrive.value = true }
+    fun closeDriveDialog() { _showDrive.value = false }
+
+    /** Asked once after the update: keep a copy in Google Drive? */
+    private val _askDrive = MutableStateFlow(!store.driveEnabled && !store.driveAsked)
+    val askDrive = _askDrive.asStateFlow()
+
+    fun driveAsked() {
+        store.driveAsked = true
+        _askDrive.value = false
+    }
+
+    /** Google's permission screen to show (then [connectDrive] again). */
+    private val _driveConsent = MutableStateFlow<Intent?>(null)
+    val driveConsent = _driveConsent.asStateFlow()
+    fun driveConsentShown() { _driveConsent.value = null }
+
+    fun driveSignInIntent(): Intent =
+        GoogleSignIn.getClient(getApplication<Application>(), DriveSync.signInOptions()).signInIntent
+
+    /**
+     * After Google sign-in: first brings in what Drive already holds (adds only, never removes),
+     * then turns on the copy and sends the phone's data.
+     */
+    fun connectDrive() = viewModelScope.launch {
+        val app = getApplication<Application>()
+        driveAsked()
+        _busy.value = true
+        try {
+            val remote = DriveSync.download(app)
+            val added = remote?.let { repo.importBackup(Backup.parse(it)) }
+            store.driveEnabled = true
+            store.driveError = null
+            DriveSyncWorker.enqueue(app)
+            _message.value = if (added != null && added.total > 0) {
+                "Google Drive connecté. Ajouté depuis Drive : ${added.recipes} recette(s), ${added.dinners} repas, ${added.drinkDays} jour(s) d'alcool."
+            } else {
+                "Google Drive connecté : vos données y sont copiées."
+            }
+        } catch (e: UserRecoverableAuthIOException) {
+            _driveConsent.value = e.intent
+        } catch (e: Exception) {
+            _message.value = "Échec de la connexion à Google Drive : ${describe(e)}"
+        } finally {
+            _busy.value = false
+            _driveStatus.value = readDriveStatus()
+        }
+    }
+
+    fun driveSignInFailed(detail: String) {
+        _message.value = "Connexion Google non terminée$detail"
+    }
+
+    fun syncDriveNow() {
+        store.driveError = null
+        DriveSyncWorker.enqueue(getApplication())
+        _message.value = "Copie vers Google Drive lancée"
+    }
+
+    /** Stops the copy. The files already in Drive stay there. */
+    fun disconnectDrive() {
+        val app = getApplication<Application>()
+        store.driveEnabled = false
+        GoogleSignIn.getClient(app, DriveSync.signInOptions()).signOut()
+            .addOnCompleteListener { _driveStatus.value = readDriveStatus() }
+        _message.value = "Google Drive déconnecté. Les fichiers déjà copiés restent dans Drive."
+    }
+
+    override fun onCleared() {
+        store.unregisterListener(prefsListener)
+        super.onCleared()
     }
 
     // ---- Claude idea of the day ----

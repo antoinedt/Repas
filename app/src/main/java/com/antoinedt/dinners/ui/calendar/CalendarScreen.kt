@@ -22,6 +22,10 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.LocalBar
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
@@ -57,6 +61,7 @@ fun CalendarScreen(vm: DinnersViewModel) {
     val dinners by vm.dinners.collectAsStateWithLifecycle()
     val recipes by vm.recipes.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
+    val drinks by vm.drinks.collectAsStateWithLifecycle()
 
     val today = LocalDate.now()
     var monthText by rememberSaveable { mutableStateOf(YearMonth.from(today).toString()) }
@@ -119,6 +124,7 @@ fun CalendarScreen(vm: DinnersViewModel) {
                                 DayCell(
                                     date = date,
                                     names = byDay[date.toEpochDay()].orEmpty().map { it.recipeName },
+                                    drinks = drinks[date.toEpochDay()],
                                     isToday = date == today,
                                     isSelected = date == selected,
                                     onClick = { selectedDay = date.toEpochDay() },
@@ -152,6 +158,12 @@ fun CalendarScreen(vm: DinnersViewModel) {
                     Icon(Icons.Default.Add, null)
                     Text("Ajouter un repas")
                 }
+
+                HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                DrinksRow(
+                    count = drinks[selectedDay],
+                    onChange = { vm.setDrinks(selected, it) },
+                )
             }
         }
     }
@@ -168,10 +180,50 @@ fun CalendarScreen(vm: DinnersViewModel) {
     }
 }
 
+/** Alcoholic drinks for the selected day: − / + and a way to clear the day. */
+@Composable
+private fun DrinksRow(count: Int?, onChange: (Int?) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Default.LocalBar, null, tint = MaterialTheme.colorScheme.primary)
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text("Alcool", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                when (count) {
+                    null -> "Pas noté"
+                    0 -> "Aucun verre"
+                    1 -> "1 verre"
+                    else -> "$count verres"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        // From "pas noté", − records a day without alcohol.
+        IconButton(onClick = { onChange(((count ?: 1) - 1).coerceAtLeast(0)) }, enabled = count != 0) {
+            Icon(Icons.Default.Remove, "Un verre de moins")
+        }
+        Text(
+            count?.toString() ?: "–",
+            style = MaterialTheme.typography.titleLarge,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(min = 28.dp),
+        )
+        IconButton(onClick = { onChange((count ?: 0) + 1) }) {
+            Icon(Icons.Default.Add, "Un verre de plus")
+        }
+    }
+    if (count != null) {
+        TextButton(onClick = { onChange(null) }, modifier = Modifier.padding(start = 24.dp)) {
+            Text("Effacer (pas noté)")
+        }
+    }
+}
+
 @Composable
 private fun DayCell(
     date: LocalDate,
     names: List<String>,
+    drinks: Int?,
     isToday: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
@@ -187,12 +239,18 @@ private fun DayCell(
             .clickable(onClick = onClick)
             .padding(3.dp),
     ) {
-        Text(
-            date.dayOfMonth.toString(),
-            fontSize = 12.sp,
-            fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
-            color = if (isToday) colors.primary else colors.onSurface,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                date.dayOfMonth.toString(),
+                fontSize = 12.sp,
+                fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
+                color = if (isToday) colors.primary else colors.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            if (drinks != null && drinks > 0) {
+                Text("🍷$drinks", fontSize = 9.sp, maxLines = 1)
+            }
+        }
         names.take(2).forEach {
             Text(
                 it,

@@ -63,3 +63,14 @@ data class DinnerEntry(
     val recipeId: Long,
     val recipeName: String,
 )
+
+/**
+ * Alcoholic drinks on a given day. A row with [count] 0 means "logged: none", which is not the
+ * same as no row (nothing logged). Dates are [java.time.LocalDate.toEpochDay].
+ */
+@Entity(tableName = "drinks")
+data class DrinkDay(
+    @PrimaryKey val epochDay: Long,
+    val count: Int,
+    val updatedAt: Long = System.currentTimeMillis(),
+)

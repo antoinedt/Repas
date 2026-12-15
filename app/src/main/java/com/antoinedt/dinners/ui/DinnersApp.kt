@@ -34,6 +34,7 @@ import com.antoinedt.dinners.ui.recipes.RecipeDetailScreen
 import com.antoinedt.dinners.ui.recipes.RecipesScreen
 import com.antoinedt.dinners.ui.stats.StatsScreen
 import com.antoinedt.dinners.ui.suggest.SuggestScreen
+import com.antoinedt.dinners.update.AppUpdater
 import java.time.LocalDate
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
@@ -58,6 +59,14 @@ fun DinnersApp(vm: DinnersViewModel) {
         message?.let {
             snackbar.showSnackbar(it)
             vm.messageShown()
+        }
+    }
+
+    val updateNotice by AppUpdater.notice.collectAsStateWithLifecycle()
+    LaunchedEffect(updateNotice) {
+        updateNotice?.let {
+            AppUpdater.noticeShown()
+            snackbar.showSnackbar(it)
         }
     }
 
@@ -103,6 +112,9 @@ fun DinnersApp(vm: DinnersViewModel) {
             composable("suggest") { SuggestScreen(vm) }
         }
     }
+
+    UpdateDialog()
+    DriveDialogs(vm)
 
     // A recipe link shared from the browser: offer to save it (and log it for today).
     sharedUrl?.let { url ->
