@@ -6,17 +6,31 @@ import java.time.LocalDate
 
 /**
  * Readable JSON backup: recipes are written out in full and dinners reference recipes by name,
- * so the file can be shared, read, or merged into another phone.
+ * so the file can be shared, read, or merged into another phone. Version 2 adds the daily count
+ * of alcoholic drinks; version 1 files still import.
  */
 object Backup {
     const val FORMAT = "repas"
 
-    data class Content(val recipes: List<Recipe>, val dinners: List<Pair<LocalDate, String>>)
+    const val VERSION = 2
 
-    fun toJson(recipes: List<Recipe>, dinners: List<DinnerEntry>, today: LocalDate = LocalDate.now()): String {
+    data class Content(
+        val recipes: List<Recipe>,
+        val dinners: List<Pair<LocalDate, String>>,
+        val drinks: List<Pair<LocalDate, Int>> = emptyList(),
+    ) {
+        val isEmpty get() = recipes.isEmpty() && dinners.isEmpty() && drinks.isEmpty()
+    }
+
+    fun toJson(
+        recipes: List<Recipe>,
+        dinners: List<DinnerEntry>,
+        drinks: List<DrinkDay> = emptyList(),
+        today: LocalDate = LocalDate.now(),
+    ): String {
         val root = JSONObject()
         root.put("format", FORMAT)
-        root.put("version", 1)
+        root.put("version", VERSION)
         root.put("exportedOn", today.toString())
         root.put("recipes", JSONArray().apply {
             recipes.forEach { r ->
@@ -41,6 +55,14 @@ object Backup {
                 })
             }
         })
+        root.put("drinks", JSONArray().apply {
+            drinks.sortedBy { it.epochDay }.forEach { d ->
+                put(JSONObject().apply {
+                    put("date", LocalDate.ofEpochDay(d.epochDay).toString())
+                    put("count", d.count)
+                })
+            }
+        })
         return root.toString(2)
     }
 
@@ -62,7 +84,11 @@ object Backup {
         val dinners = root.optJSONArray("dinners").objects().map { o ->
             LocalDate.parse(o.getString("date")) to o.getString("recipe").trim()
         }
-        return Content(recipes, dinners)
+        val drinks = root.optJSONArray("drinks").objects().mapNotNull { o ->
+            val count = o.optInt("count", -1).takeIf { it >= 0 } ?: return@mapNotNull null
+            LocalDate.parse(o.getString("date")) to count
+        }
+        return Content(recipes, dinners, drinks)
     }
 
     private fun JSONArray?.objects(): List<JSONObject> =

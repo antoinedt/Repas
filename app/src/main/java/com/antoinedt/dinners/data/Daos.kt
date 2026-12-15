@@ -3,6 +3,7 @@ package com.antoinedt.dinners.data
 import androidx.room.Dao
 import androidx.room.Delete
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
@@ -50,4 +51,23 @@ interface DinnerDao {
 
     @Query("DELETE FROM dinners WHERE id = :id")
     suspend fun delete(id: Long)
+}
+
+@Dao
+interface DrinkDao {
+    @Query("SELECT * FROM drinks ORDER BY epochDay")
+    fun observeAll(): Flow<List<DrinkDay>>
+
+    @Query("SELECT * FROM drinks")
+    suspend fun getAll(): List<DrinkDay>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(day: DrinkDay)
+
+    /** Adds a day only when nothing is logged for it yet; returns -1 when it already exists. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(day: DrinkDay): Long
+
+    @Query("DELETE FROM drinks WHERE epochDay = :epochDay")
+    suspend fun delete(epochDay: Long)
 }

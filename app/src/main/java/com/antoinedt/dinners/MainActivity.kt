@@ -8,6 +8,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import com.antoinedt.dinners.ui.DinnersApp
 import com.antoinedt.dinners.ui.DinnersTheme
+import com.antoinedt.dinners.update.AppUpdater
 
 class MainActivity : ComponentActivity() {
     private val viewModel: DinnersViewModel by viewModels()
@@ -16,6 +17,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) handleShare(intent)
+        AppUpdater.checkAtLaunch(this)
         setContent {
             DinnersTheme {
                 DinnersApp(viewModel)
@@ -31,6 +33,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.reloadIdea()
+        // Back from Android's "install unknown apps" switch: carry on with the update.
+        AppUpdater.resumeAfterPermission(this)
     }
 
     private fun handleShare(intent: Intent?) {

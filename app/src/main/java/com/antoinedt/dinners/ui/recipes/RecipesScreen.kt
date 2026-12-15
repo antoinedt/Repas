@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SyncDisabled
 import androidx.compose.material3.Card
@@ -60,6 +62,7 @@ import coil.compose.AsyncImage
 import com.antoinedt.dinners.DinnersViewModel
 import com.antoinedt.dinners.data.allLabels
 import com.antoinedt.dinners.ui.calendar.AddDinnerDialog
+import com.antoinedt.dinners.update.AppUpdater
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
@@ -169,6 +172,17 @@ fun RecipesScreen(vm: DinnersViewModel, onOpen: (Long) -> Unit) {
                                 onClick = { menu = false; vm.disableAutoBackup() },
                             )
                         }
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("Google Drive…") },
+                            leadingIcon = { Icon(Icons.Default.CloudUpload, null) },
+                            onClick = { menu = false; vm.openDriveDialog() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Mises à jour (build ${AppUpdater.currentBuild(context)})") },
+                            leadingIcon = { Icon(Icons.Default.SystemUpdate, null) },
+                            onClick = { menu = false; AppUpdater.check(context) },
+                        )
                     }
                 }
             }
